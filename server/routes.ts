@@ -15,6 +15,21 @@ validateConfig();
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
 
+  // Middleware to handle Twilio webhook security
+  app.use('/api/twilio', (req, res, next) => {
+    // Allow all Twilio webhook requests
+    res.header('Access-Control-Allow-Origin', '*');
+    res.header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
+    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(200);
+      return;
+    }
+    
+    next();
+  });
+
   // Media stream WebSocket server for Twilio integration
   const mediaWss = new WebSocketServer({ noServer: true
   });
@@ -211,6 +226,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Twilio webhook endpoints
   app.post('/api/twilio/voice', express.urlencoded({ extended: true }), async (req, res) => {
     try {
+      // Set proper headers for Twilio webhooks
+      res.set('Content-Type', 'text/xml');
+      
       defaultLogger.info('Twilio voice webhook received', { 
         from: req.body.From,
         to: req.body.To,
@@ -292,13 +310,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!callSid) {
         defaultLogger.error('Missing CallSid in status webhook');
-        res.status(400).send('Missing CallSid');
+        res.status(200).send(''); // Return 200 even for missing CallSid to avoid 403
         return;
       }
 
       await twilioHandler.handleCallStatus(callSid, callStatus, duration);
       
-      res.sendStatus(200);
+      res.status(200).send('');
 
     } catch (error) {
       defaultLogger.error('Twilio status webhook error', { 

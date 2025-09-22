@@ -11,13 +11,13 @@ export const config = {
   // Twilio Configuration
   TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID || "",
   TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN || "",
-  TWILIO_WEBHOOK_URL: process.env.TWILIO_WEBHOOK_URL || "",
+  TWILIO_WEBHOOK_URL: process.env.TWILIO_WEBHOOK_URL || "https://carbon-va-concierge-app.replit.app",
   TWILIO_SIP_DOMAIN: process.env.TWILIO_SIP_DOMAIN || "carbs-va-sip.sip.twilio.com", // SIP domain for incoming calls
 
   // OpenAI Configuration
   OPENAI_API_KEY: process.env.OPENAI_API_KEY || "",
-  OPENAI_ORGANIZATION_ID: process.env.OPENAI_ORGANIZATION_ID || "",
-  OPENAI_PROJECT_ID: process.env.OPENAI_PROJECT_ID || "",
+  OPENAI_ORGANIZATION_ID: process.env.OPENAI_ORGANIZATION_ID || "org-jLa8YuuDlhJeMm5kpguvgpri",
+  OPENAI_PROJECT_ID: process.env.OPENAI_PROJECT_ID || "proj_f6leLG2PqzEcvZUYwpJRHQxP",
   OPENAI_MODEL: "gpt-5", // the newest OpenAI model is "gpt-5" which was released August 7, 2025. do not change this unless explicitly requested by the user
 
   // Redis Configuration (optional)
