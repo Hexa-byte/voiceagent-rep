@@ -253,6 +253,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
     });
   });
 
+  // OpenAI debug endpoint
+  app.get('/api/debug/openai', async (req, res) => {
+    try {
+      const debugInfo = {
+        timestamp: new Date().toISOString(),
+        openai_config: {
+          api_key_present: !!config.OPENAI_API_KEY,
+          api_key_format_valid: config.OPENAI_API_KEY ? config.OPENAI_API_KEY.startsWith('sk-') : false,
+          api_key_length: config.OPENAI_API_KEY ? config.OPENAI_API_KEY.length : 0,
+          api_key_prefix: config.OPENAI_API_KEY ? config.OPENAI_API_KEY.substring(0, 7) + "..." : "none",
+          model: config.OPENAI_MODEL,
+          organization_id: config.OPENAI_ORGANIZATION_ID,
+          project_id: config.OPENAI_PROJECT_ID,
+          websocket_url: `wss://api.openai.com/v1/realtime?model=${config.OPENAI_MODEL}`
+        },
+        validation_result: await validateOpenAIConnection()
+      };
+
+      res.json(debugInfo);
+    } catch (error) {
+      res.status(500).json({
+        error: 'Debug endpoint error',
+        message: (error as Error).message,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
   // OpenAI connection validation function
   async function validateOpenAIConnection(): Promise<boolean> {
     try {
