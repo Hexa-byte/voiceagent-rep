@@ -11,8 +11,9 @@ export const config = {
   // Twilio Configuration
   TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID || "",
   TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN || "",
-  TWILIO_PHONE_NUMBER: process.env.TWILIO_PHONE_NUMBER || "",
+  TWILIO_PHONE_NUMBER: process.env.TWILIO_PHONE_NUMBER || "", // Optional for SIP-only mode
   TWILIO_WEBHOOK_URL: process.env.TWILIO_WEBHOOK_URL || "",
+  TWILIO_SIP_DOMAIN: process.env.TWILIO_SIP_DOMAIN || "", // SIP domain for incoming calls
 
   // OpenAI Configuration
   OPENAI_API_KEY: process.env.OPENAI_API_KEY || "",
@@ -39,6 +40,7 @@ Business hours: 5-9PM dining, 9PM-2AM nightclub. Location: 1204 W Lake St. Phone
 
 // Validation
 const requiredEnvVars = ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "OPENAI_API_KEY"];
+// Note: TWILIO_PHONE_NUMBER is optional for SIP-only deployments
 
 export function validateConfig() {
   const missing = requiredEnvVars.filter(key => !config[key as keyof typeof config]);

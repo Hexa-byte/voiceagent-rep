@@ -29,17 +29,57 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }>();
 
   // Media WebSocket for Twilio Media Streams
-  mediaWss.on('connection', (ws, req) => {
+  mediaWss.on('connection', async (ws, req) => {
     const urlParts = req.url?.split('/');
     const sessionId = urlParts?.[urlParts.length - 1];
 
+    // Basic session ID validation
     if (!sessionId || !sessionId.startsWith('SESSION_')) {
       defaultLogger.warn('Invalid session ID in media WebSocket connection');
       ws.close();
       return;
     }
 
-    defaultLogger.info(`Media WebSocket connection for session ${sessionId}`);
+    // Security gating: verify session exists and is valid
+    try {
+      const session = await sessionManager.getSession(sessionId);
+      if (!session) {
+        defaultLogger.warn('Session not found for WebSocket connection', { sessionId });
+        ws.close();
+        return;
+      }
+
+      if (session.status !== 'active') {
+        defaultLogger.warn('Session not in active state for WebSocket connection', { 
+          sessionId, 
+          status: session.status 
+        });
+        ws.close();
+        return;
+      }
+
+      // Optional: Check User-Agent for Twilio Media Stream
+      const userAgent = req.headers['user-agent'];
+      if (userAgent && !userAgent.includes('TwilioProxy')) {
+        defaultLogger.warn('Unexpected User-Agent for media WebSocket', { 
+          sessionId, 
+          userAgent 
+        });
+        // Note: Not closing connection as this might be too strict in some environments
+      }
+
+      defaultLogger.info(`Validated media WebSocket connection for session ${sessionId}`, {
+        userAgent,
+        sessionStatus: session.status
+      });
+    } catch (error) {
+      defaultLogger.error('Error validating WebSocket session', { 
+        sessionId, 
+        error: (error as Error).message 
+      });
+      ws.close();
+      return;
+    }
 
     // Store the Twilio WebSocket connection for this session
     const existingConnection = mediaConnections.get(sessionId);
@@ -172,7 +212,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const to = req.body.To || '';
       const callSid = req.body.CallSid || '';
 
-      const twimlResponse = await twilioHandler.handleIncomingCall(from, to, callSid);
+      // Pass the entire request body as SIP metadata for SIP call support
+      const sipMetadata = req.body;
+      const twimlResponse = await twilioHandler.handleIncomingCall(from, to, callSid, sipMetadata);
       
       res.set('Content-Type', 'text/xml');
       res.send(twimlResponse);
