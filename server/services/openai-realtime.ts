@@ -6,7 +6,7 @@ import { SessionData } from "./session-manager.js";
 import { FunctionCalling } from "./function-calling.js";
 import { AudioConverter } from "./audio-converter.js";
 
-const openai = new OpenAI({ 
+const openai = new OpenAI({
   apiKey: config.OPENAI_API_KEY,
   organization: config.OPENAI_ORGANIZATION_ID,
   project: config.OPENAI_PROJECT_ID,
@@ -24,6 +24,8 @@ export class OpenAIRealtimeClient {
   // Audio queue for serialized outbound delivery
   private audioQueue: Buffer[] = [];
   private isProcessingQueue = false;
+  private keepaliveInterval: NodeJS.Timeout | null = null;
+  private keepaliveIntervalMs = 10000; // Send keepalive every 10 seconds
 
   constructor(session: SessionData) {
     this.session = session;
@@ -58,7 +60,7 @@ export class OpenAIRealtimeClient {
       // Construct proper Realtime API URL with model parameter
       const wsUrl = `wss://api.openai.com/v1/realtime?model=${config.OPENAI_MODEL}`;
       this.logger.info("WebSocket URL constructed", { wsUrl });
-      
+
       this.ws = new WebSocket(wsUrl, {
         headers: {
           "Authorization": `Bearer ${config.OPENAI_API_KEY}`,
@@ -82,7 +84,7 @@ export class OpenAIRealtimeClient {
       });
 
       this.ws.on("error", (error) => {
-        this.logger.error("OpenAI WebSocket error", { 
+        this.logger.error("OpenAI WebSocket error", {
           error: error.message,
           stack: error.stack,
           wsUrl,
@@ -91,8 +93,8 @@ export class OpenAIRealtimeClient {
       });
 
       this.ws.on("close", (code, reason) => {
-        this.logger.warn("OpenAI WebSocket connection closed", { 
-          code, 
+        this.logger.warn("OpenAI WebSocket connection closed", {
+          code,
           reason: reason.toString(),
           wasConnected: this.reconnectAttempts === 0
         });
@@ -108,7 +110,7 @@ export class OpenAIRealtimeClient {
       }, 10000);
 
     } catch (error) {
-      this.logger.error("Failed to connect to OpenAI Realtime API", { 
+      this.logger.error("Failed to connect to OpenAI Realtime API", {
         error: (error as Error).message,
         stack: (error as Error).stack,
         model: config.OPENAI_MODEL
@@ -131,11 +133,13 @@ export class OpenAIRealtimeClient {
         modalities: ["text", "audio"],
         instructions: config.SYSTEM_PROMPT,
         voice: "alloy",
-        input_audio_format: "pcm16",
-        output_audio_format: "pcm16",
+        input_audio_format: "pcm16", // Ensure input is PCM16
+        output_audio_format: "pcm16", // Ensure output is PCM16
         // Explicitly specify sample rates for proper audio conversion
+        // OpenAI expects 24kHz for input, but Twilio streams at 8kHz or 16kHz.
+        // We will convert Twilio's 8kHz (or 16kHz) to 24kHz for OpenAI.
         input_audio_sample_rate: 24000,
-        output_audio_sample_rate: 24000,
+        output_audio_sample_rate: 24000, // OpenAI will send back 24kHz PCM16
         input_audio_transcription: {
           model: "whisper-1",
         },
@@ -154,7 +158,7 @@ export class OpenAIRealtimeClient {
 
     try {
       this.ws.send(JSON.stringify(sessionConfig));
-      this.logger.info("Session configuration sent to OpenAI", { 
+      this.logger.info("Session configuration sent to OpenAI", {
         model: config.OPENAI_MODEL,
         toolCount: this.functionCalling.getFunctionDefinitions().length,
         configSize: JSON.stringify(sessionConfig).length
@@ -170,9 +174,9 @@ export class OpenAIRealtimeClient {
   private handleOpenAIMessage(data: WebSocket.Data): void {
     try {
       const message = JSON.parse(data.toString());
-      
+
       // Log all messages in debug mode for troubleshooting
-      this.logger.info("OpenAI message received", { 
+      this.logger.info("OpenAI message received", {
         type: message.type,
         messageSize: data.toString().length,
         timestamp: new Date().toISOString()
@@ -180,7 +184,7 @@ export class OpenAIRealtimeClient {
 
       switch (message.type) {
         case "session.created":
-          this.logger.success("OpenAI session created successfully", { 
+          this.logger.success("OpenAI session created successfully", {
             sessionId: message.session.id,
             model: message.session.model,
             modalities: message.session.modalities
@@ -188,8 +192,8 @@ export class OpenAIRealtimeClient {
           break;
 
         case "session.updated":
-          this.logger.info("OpenAI session updated", { 
-            sessionId: message.session.id 
+          this.logger.info("OpenAI session updated", {
+            sessionId: message.session.id
           });
           break;
 
@@ -217,7 +221,7 @@ export class OpenAIRealtimeClient {
 
         case "conversation.item.input_audio_transcription.completed":
           const transcript = message.transcript;
-          this.logger.info("User input transcribed", { 
+          this.logger.info("User input transcribed", {
             transcript,
             itemId: message.item_id
           });
@@ -242,7 +246,7 @@ export class OpenAIRealtimeClient {
           break;
 
         case "error":
-          this.logger.error("OpenAI API error", { 
+          this.logger.error("OpenAI API error", {
             error: message.error,
             code: message.error?.code,
             message: message.error?.message,
@@ -264,14 +268,14 @@ export class OpenAIRealtimeClient {
           break;
 
         default:
-          this.logger.info("Unhandled OpenAI message type", { 
+          this.logger.info("Unhandled OpenAI message type", {
             type: message.type,
             fullMessage: message
           });
       }
 
     } catch (error) {
-      this.logger.error("Failed to parse OpenAI message", { 
+      this.logger.error("Failed to parse OpenAI message", {
         error: (error as Error).message,
         rawData: data.toString().substring(0, 500) + "...",
         dataLength: data.toString().length
@@ -281,7 +285,7 @@ export class OpenAIRealtimeClient {
 
   private async handleFunctionCall(message: any): Promise<void> {
     const { call_id, name, arguments: args } = message;
-    
+
     try {
       const parsedArgs = JSON.parse(args);
       this.logger.info(`Function call: ${name}`, { args: parsedArgs });
@@ -300,7 +304,7 @@ export class OpenAIRealtimeClient {
 
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify(functionResult));
-        
+
         // CRITICAL: Send response.create to continue the conversation after function execution
         const responseCreate = {
           type: "response.create",
@@ -309,7 +313,7 @@ export class OpenAIRealtimeClient {
             instructions: "Continue the conversation based on the function call result. Provide a helpful response to the user.",
           },
         };
-        
+
         this.ws.send(JSON.stringify(responseCreate));
         this.logger.info("Response continuation sent after function execution");
       }
@@ -323,7 +327,7 @@ export class OpenAIRealtimeClient {
 
     } catch (error) {
       this.logger.error("Function call execution failed", { error: (error as Error).message, name });
-      
+
       // Send error result and continue conversation
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         const errorResult = {
@@ -334,9 +338,9 @@ export class OpenAIRealtimeClient {
             output: JSON.stringify({ success: false, error: (error as Error).message }),
           },
         };
-        
+
         this.ws.send(JSON.stringify(errorResult));
-        
+
         const responseCreate = {
           type: "response.create",
           response: {
@@ -344,7 +348,7 @@ export class OpenAIRealtimeClient {
             instructions: "The function call failed. Inform the user politely and ask how you can help.",
           },
         };
-        
+
         this.ws.send(JSON.stringify(responseCreate));
       }
     }
@@ -363,8 +367,10 @@ export class OpenAIRealtimeClient {
 
     try {
       // Convert OpenAI PCM16 24kHz audio to Twilio PCMU 8kHz format
+      // Twilio expects PCM16 mono 8kHz by default for media streams.
+      // If OpenAI sends 24kHz, we need to convert it.
       const twilioAudioData = AudioConverter.openAIToTwilio(audioData);
-      
+
       if (!twilioAudioData) {
         this.logger.warn("Audio conversion failed, skipping frame");
         return;
@@ -372,18 +378,18 @@ export class OpenAIRealtimeClient {
 
       // Add audio buffer to queue for serialized processing
       const audioBuffer = Buffer.from(twilioAudioData, 'base64');
-      
+
       // Split into 20ms frames and add to queue
       let frameIndex = 0;
       while (true) {
         const frame = AudioConverter.createTwilioFrame(audioBuffer, frameIndex);
         if (!frame) break;
-        
+
         this.audioQueue.push(frame);
         frameIndex++;
       }
 
-      this.logger.info("Audio added to queue", { 
+      this.logger.info("Audio added to queue", {
         originalLength: audioData.length,
         convertedLength: twilioAudioData.length,
         frames: frameIndex,
@@ -394,8 +400,8 @@ export class OpenAIRealtimeClient {
       // Start processing queue if not already running
       this.startAudioQueueProcessor();
     } catch (error) {
-      this.logger.error("Failed to forward audio to Twilio", { 
-        error: (error as Error).message 
+      this.logger.error("Failed to forward audio to Twilio", {
+        error: (error as Error).message
       });
     }
   }
@@ -438,7 +444,7 @@ export class OpenAIRealtimeClient {
         streamSid: this.twilioStreamSid,
         media: {
           track: "outbound",
-          payload: frame.toString('base64'),
+          payload: frame.toString('base64'), // Base64 encode the payload
         },
       };
 
@@ -461,7 +467,7 @@ export class OpenAIRealtimeClient {
     try {
       // Convert Twilio PCMU 8kHz audio to OpenAI PCM16 24kHz format
       const openaiAudioData = AudioConverter.twilioToOpenAI(audioData.toString('base64'));
-      
+
       if (!openaiAudioData) {
         this.logger.warn("Audio conversion failed for OpenAI, skipping frame");
         return;
@@ -474,8 +480,8 @@ export class OpenAIRealtimeClient {
 
       this.ws.send(JSON.stringify(audioMessage));
     } catch (error) {
-      this.logger.error("Failed to send audio to OpenAI", { 
-        error: (error as Error).message 
+      this.logger.error("Failed to send audio to OpenAI", {
+        error: (error as Error).message
       });
     }
   }
@@ -506,6 +512,41 @@ export class OpenAIRealtimeClient {
     this.logger.info("Response generation requested from OpenAI");
   }
 
+  // Method to periodically send keepalive messages to Twilio
+  startKeepaliveMessages(): void {
+    if (this.keepaliveInterval) {
+      clearInterval(this.keepaliveInterval); // Clear existing interval if any
+    }
+
+    this.keepaliveInterval = setInterval(() => {
+      if (this.twilioWs && this.twilioWs.readyState === WebSocket.OPEN && this.twilioStreamSid) {
+        const keepaliveMessage = {
+          event: "mark",
+          streamSid: this.twilioStreamSid,
+          mark: {
+            name: "keepalive",
+          },
+        };
+        this.twilioWs.send(JSON.stringify(keepaliveMessage));
+        this.logger.debug("Sent Twilio keepalive message");
+      } else {
+        this.logger.warn("Could not send Twilio keepalive: WebSocket not open or streamSid missing");
+      }
+    }, this.keepaliveIntervalMs);
+
+    this.logger.info(`Started sending keepalive messages to Twilio every ${this.keepaliveIntervalMs}ms`);
+  }
+
+  // Method to stop sending keepalive messages
+  stopKeepaliveMessages(): void {
+    if (this.keepaliveInterval) {
+      clearInterval(this.keepaliveInterval);
+      this.keepaliveInterval = null;
+      this.logger.info("Stopped sending keepalive messages to Twilio");
+    }
+  }
+
+
   private attemptReconnect(): void {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.logger.error("Max reconnection attempts reached");
@@ -529,7 +570,10 @@ export class OpenAIRealtimeClient {
       this.ws.close();
       this.ws = null;
     }
-    
+
+    // Stop keepalive messages
+    this.stopKeepaliveMessages();
+
     // Stop and clear audio queue to prevent resource leaks
     this.stopAudioQueue();
   }

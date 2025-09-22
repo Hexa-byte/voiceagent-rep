@@ -4,18 +4,14 @@ const logger = createLogger("audio-converter");
 
 export class AudioConverter {
   /**
-   * Convert Twilio's PCMU (μ-law) 8kHz audio to OpenAI's PCM16 24kHz format
-   * @param pcmuData Base64 encoded PCMU audio data from Twilio
+   * Convert Twilio's PCM16 8kHz audio to OpenAI's PCM16 24kHz format
+   * @param pcm16Data Base64 encoded PCM16 audio data from Twilio
    * @returns Base64 encoded PCM16 audio data for OpenAI
    */
-  static twilioToOpenAI(pcmuData: string): string {
+  static twilioToOpenAI(pcm16Data: string): string {
     try {
       // Decode base64 to buffer
-      const pcmuBuffer = Buffer.from(pcmuData, 'base64');
-      
-      // Convert μ-law to linear PCM16
-      // μ-law is 8-bit samples, PCM16 is 16-bit samples
-      const pcm16Buffer = this.muLawToPCM16(pcmuBuffer);
+      const pcm16Buffer = Buffer.from(pcm16Data, 'base64');
       
       // Resample from 8kHz to 24kHz for OpenAI
       const resampledBuffer = this.resample(pcm16Buffer, 8000, 24000);
@@ -31,9 +27,9 @@ export class AudioConverter {
   }
 
   /**
-   * Convert OpenAI's PCM16 24kHz audio to Twilio's PCMU 8kHz format
+   * Convert OpenAI's PCM16 24kHz audio to Twilio's PCM16 8kHz format
    * @param pcm16Data Base64 encoded PCM16 audio data from OpenAI
-   * @returns Base64 encoded PCMU audio data for Twilio
+   * @returns Base64 encoded PCM16 audio data for Twilio
    */
   static openAIToTwilio(pcm16Data: string): string {
     try {
@@ -43,11 +39,8 @@ export class AudioConverter {
       // Resample from 24kHz to 8kHz for Twilio
       const resampledBuffer = this.resample(pcm16Buffer, 24000, 8000);
       
-      // Convert PCM16 to μ-law
-      const pcmuBuffer = this.pcm16ToMuLaw(resampledBuffer);
-      
-      // Return as base64
-      return pcmuBuffer.toString('base64');
+      // Return PCM16 as base64 (Twilio media streams expect PCM16, not PCMU)
+      return resampledBuffer.toString('base64');
     } catch (error) {
       logger.error("Failed to convert OpenAI audio to Twilio format", { 
         error: (error as Error).message 
