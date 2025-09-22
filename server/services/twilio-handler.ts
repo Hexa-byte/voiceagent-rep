@@ -56,23 +56,8 @@ export class TwilioHandler {
       });
 
       // Generate WebSocket URL for this session
-      // Always use wss for secure connections in production
-      const wsProtocol = "wss";
-
-      // Use the webhook URL host for WebSocket connections
-      let wsHost: string;
-      if (config.TWILIO_WEBHOOK_URL) {
-        try {
-          const url = new URL(config.TWILIO_WEBHOOK_URL);
-          wsHost = url.host; // Just host, no path
-        } catch {
-          wsHost = "carbon-va-concierge-app.replit.app";
-        }
-      } else {
-        wsHost = "carbon-va-concierge-app.replit.app";
-      }
-
-      const websocketUrl = `${wsProtocol}://${wsHost}/ws/media/${session.sessionId}`;
+      // Use dedicated WebSocket host that matches TLS certificate exactly
+      const websocketUrl = `wss://${config.TWILIO_WS_HOST}/ws/media/${session.sessionId}`;
 
       this.logger.info(`Generated WebSocket URL for session ${session.sessionId}`, {
         websocketUrl,

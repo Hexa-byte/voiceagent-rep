@@ -39,12 +39,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const pathname = new URL(request.url!, `http://${request.headers.host}`).pathname;
     
     if (pathname.startsWith("/ws/media/")) {
+      // Ensure direct upgrade without redirects or authentication
       mediaWss.handleUpgrade(request, socket, head, (ws) => {
         mediaWss.emit("connection", ws, request);
       });
     } else {
       socket.destroy();
     }
+  });
+
+  // Add GET endpoint for WebSocket path testing (wscat compatibility)
+  app.get('/ws/media/:sessionId', (req, res) => {
+    res.status(200).json({ 
+      message: 'WebSocket endpoint ready',
+      sessionId: req.params.sessionId,
+      upgrade: 'Use WebSocket protocol to connect',
+      test_command: `wscat -c "wss://${config.TWILIO_WS_HOST}/ws/media/${req.params.sessionId}"`
+    });
   });
 
   // Store active media connections
@@ -275,6 +286,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       res.status(500).json({
         error: 'Debug endpoint error',
+        message: (error as Error).message,
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
+
+  // WebSocket debug endpoint
+  app.get('/api/debug/websocket', (req, res) => {
+    try {
+      const debugInfo = {
+        timestamp: new Date().toISOString(),
+        websocket_config: {
+          host: config.TWILIO_WS_HOST,
+          webhook_url: config.TWILIO_WEBHOOK_URL,
+          test_url: `wss://${config.TWILIO_WS_HOST}/ws/media/test-session`,
+          test_command: `wscat -c "wss://${config.TWILIO_WS_HOST}/ws/media/test-session"`,
+          replit_domain: "carbon-va-concierge-app.replit.app",
+          port: config.PORT,
+          tls_requirements: {
+            valid_cert: "Required - no self-signed",
+            sni_match: "Host must match TLS certificate",
+            port_443: "Required via wss://",
+            no_redirects: "WebSocket upgrade must be direct"
+          }
+        },
+        active_connections: mediaConnections.size
+      };
+
+      res.json(debugInfo);
+    } catch (error) {
+      res.status(500).json({
+        error: 'WebSocket debug endpoint error',
         message: (error as Error).message,
         timestamp: new Date().toISOString()
       });

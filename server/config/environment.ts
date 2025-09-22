@@ -12,6 +12,7 @@ export const config = {
   TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID || "",
   TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN || "",
   TWILIO_WEBHOOK_URL: process.env.TWILIO_WEBHOOK_URL || "https://carbon-va-concierge-app.replit.app",
+  TWILIO_WS_HOST: process.env.TWILIO_WS_HOST || "carbon-va-concierge-app.replit.app", // Dedicated WebSocket host with proper TLS cert
   TWILIO_SIP_DOMAIN: process.env.TWILIO_SIP_DOMAIN || "carbs-va-sip.sip.twilio.com", // SIP domain for incoming calls
 
   // OpenAI Configuration
