@@ -2,8 +2,32 @@ import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useEffect, useState } from "react";
 
 function App() {
+  const [serverStatus, setServerStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+
+  useEffect(() => {
+    // Check server health without WebSocket
+    const checkHealth = async () => {
+      try {
+        const response = await fetch('/api/health');
+        if (response.ok) {
+          setServerStatus('online');
+        } else {
+          setServerStatus('offline');
+        }
+      } catch {
+        setServerStatus('offline');
+      }
+    };
+
+    checkHealth();
+    const interval = setInterval(checkHealth, 30000); // Check every 30 seconds
+
+    return () => clearInterval(interval);
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
@@ -16,8 +40,16 @@ function App() {
             <h1 className="text-3xl font-bold text-foreground mb-2">AI Voice Concierge</h1>
             <p className="text-muted-foreground mb-4">Restaurant reservation system is running</p>
             <div className="flex items-center justify-center space-x-2 text-sm">
-              <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
-              <span className="text-muted-foreground">System Online</span>
+              <div className={`w-2 h-2 rounded-full ${
+                serverStatus === 'online' ? 'bg-green-500 animate-pulse' :
+                serverStatus === 'offline' ? 'bg-red-500' :
+                'bg-yellow-500 animate-pulse'
+              }`}></div>
+              <span className="text-muted-foreground">
+                {serverStatus === 'online' ? 'System Online' :
+                 serverStatus === 'offline' ? 'System Offline' :
+                 'Checking Status...'}
+              </span>
             </div>
           </div>
         </div>

@@ -55,7 +55,7 @@ export class TwilioHandler {
         from,
         to,
         callerType: 'sip',
-        callerIdentity,
+        callerIdentity: from, // Use 'from' as caller identity
         sipDomainSid: sipMetadata?.SipDomainSid,
         sipHeaders: this.extractSipHeaders(sipMetadata)
       };

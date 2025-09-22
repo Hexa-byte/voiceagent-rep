@@ -198,6 +198,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   }
 
+  // Health check endpoint for debugging
+  app.get('/api/health', (req, res) => {
+    res.json({ 
+      status: 'ok', 
+      timestamp: new Date().toISOString(),
+      env: config.NODE_ENV,
+      port: config.PORT
+    });
+  });
+
   // Twilio webhook endpoints
   app.post('/api/twilio/voice', express.urlencoded({ extended: true }), async (req, res) => {
     try {
@@ -205,7 +215,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         from: req.body.From,
         to: req.body.To,
         callSid: req.body.CallSid,
-        callStatus: req.body.CallStatus 
+        callStatus: req.body.CallStatus,
+        headers: req.headers
       });
 
       // Parse form data from Express body parser
@@ -215,8 +226,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Validate required parameters
       if (!from || !to || !callSid) {
-        defaultLogger.error('Missing required parameters in voice webhook', { from, to, callSid });
-        res.status(400).send('Missing required parameters');
+        defaultLogger.error('Missing required parameters in voice webhook', { 
+          from, 
+          to, 
+          callSid,
+          body: req.body 
+        });
+        
+        // Return a proper TwiML response even for bad requests
+        const errorTwiml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say>Invalid call parameters received.</Say>
+  <Hangup/>
+</Response>`;
+        
+        res.set('Content-Type', 'text/xml');
+        res.status(200).send(errorTwiml); // Always use 200 for TwiML responses
         return;
       }
 
@@ -224,16 +249,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const sipMetadata = req.body;
       const twimlResponse = await twilioHandler.handleIncomingCall(from, to, callSid, sipMetadata);
       
-      defaultLogger.info('Sending TwiML response', { callSid, responseLength: twimlResponse.length });
+      defaultLogger.info('Sending TwiML response', { 
+        callSid, 
+        responseLength: twimlResponse.length,
+        response: twimlResponse.substring(0, 200) + '...' // Log first 200 chars
+      });
       
       res.set('Content-Type', 'text/xml');
-      res.send(twimlResponse);
+      res.status(200).send(twimlResponse);
 
     } catch (error) {
       defaultLogger.error('Twilio voice webhook error', { 
         error: (error as Error).message,
         stack: (error as Error).stack,
-        body: req.body 
+        body: req.body,
+        headers: req.headers
       });
       
       // Return minimal TwiML to keep call alive
@@ -244,7 +274,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 </Response>`;
       
       res.set('Content-Type', 'text/xml');
-      res.send(errorTwiml);
+      res.status(200).send(errorTwiml); // Always return 200 for Twilio
     }
   });
 
