@@ -14,7 +14,7 @@ export class TwilioHandler {
 
   generateIncomingCallTwiML(websocketUrl: string): string {
     const twiml = new twilio.twiml.VoiceResponse();
-    
+
     // Start the stream to our WebSocket server
     const start = twiml.start();
     start.stream({
@@ -32,23 +32,23 @@ export class TwilioHandler {
   }
 
   async handleIncomingCall(from: string, to: string, callSid: string, sipMetadata?: any): Promise<string> {
-    // All calls are SIP calls in this system
-    const callerType = 'sip';
-    const callerIdentity = from;
-    
-    this.logger.info(`Incoming SIP call from ${from} to ${to}`, {
-      from,
-      to,
-      callSid,
-      callerType,
-      sipDomainSid: sipMetadata?.SipDomainSid,
-      sipHeaders: this.extractSipHeaders(sipMetadata),
-    });
-
     try {
-      // Create a new session for this call
-      const session = await sessionManager.createSession(from);
-      
+      this.logger.info('Incoming call received', { from, to, callSid });
+
+      // Validate input parameters
+      if (!from || !to || !callSid) {
+        throw new Error(`Invalid call parameters: from=${from}, to=${to}, callSid=${callSid}`);
+      }
+
+      // Log SIP headers for debugging if present
+      const sipHeaders = this.extractSipHeaders(sipMetadata);
+      if (Object.keys(sipHeaders).length > 0) {
+        this.logger.info('SIP headers received', { sipHeaders });
+      }
+
+      // Create session for the call
+      const session = await sessionManager.createSession(from, to, callSid, sipMetadata);
+
       // Update session metadata with SIP call details
       const sessionMetadata = {
         callSid,
@@ -59,15 +59,15 @@ export class TwilioHandler {
         sipDomainSid: sipMetadata?.SipDomainSid,
         sipHeaders: this.extractSipHeaders(sipMetadata)
       };
-      
+
       await sessionManager.updateSession(session.sessionId, {
         metadata: sessionMetadata
       });
-      
+
       // Generate WebSocket URL for this session
       // Always use wss for secure connections in production
       const wsProtocol = "wss";
-      
+
       // Use the webhook URL host for WebSocket connections
       let wsHost: string;
       if (config.TWILIO_WEBHOOK_URL) {
@@ -80,7 +80,7 @@ export class TwilioHandler {
       } else {
         wsHost = "carbon-va-concierge-app.replit.app";
       }
-      
+
       const websocketUrl = `${wsProtocol}://${wsHost}/ws/media/${session.sessionId}`;
 
       this.logger.info(`Generated WebSocket URL for session ${session.sessionId}`, {
@@ -101,7 +101,10 @@ export class TwilioHandler {
 
       // Return error TwiML
       const twiml = new twilio.twiml.VoiceResponse();
-      twiml.say("Sorry, we're experiencing technical difficulties. Please try again later.");
+      twiml.say({
+        voice: "Polly.Joanna",
+        language: "en-US",
+      }, "Sorry, we're experiencing technical difficulties. Please try again later.");
       twiml.hangup();
       return twiml.toString();
     }
@@ -144,9 +147,9 @@ export class TwilioHandler {
 
   private extractSipHeaders(sipMetadata?: any): Record<string, string> {
     if (!sipMetadata) return {};
-    
+
     const sipHeaders: Record<string, string> = {};
-    
+
     // Extract SIP headers (prefixed with SipHeader_)
     Object.keys(sipMetadata).forEach(key => {
       if (key.startsWith("SipHeader_")) {
@@ -154,7 +157,7 @@ export class TwilioHandler {
         sipHeaders[headerName] = sipMetadata[key];
       }
     });
-    
+
     return sipHeaders;
   }
 }

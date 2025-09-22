@@ -201,39 +201,82 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Twilio webhook endpoints
   app.post('/api/twilio/voice', express.urlencoded({ extended: true }), async (req, res) => {
     try {
+      defaultLogger.info('Twilio voice webhook received', { 
+        from: req.body.From,
+        to: req.body.To,
+        callSid: req.body.CallSid,
+        callStatus: req.body.CallStatus 
+      });
 
       // Parse form data from Express body parser
       const from = req.body.From || '';
       const to = req.body.To || '';
       const callSid = req.body.CallSid || '';
 
+      // Validate required parameters
+      if (!from || !to || !callSid) {
+        defaultLogger.error('Missing required parameters in voice webhook', { from, to, callSid });
+        res.status(400).send('Missing required parameters');
+        return;
+      }
+
       // Pass the entire request body as SIP metadata for SIP call support
       const sipMetadata = req.body;
       const twimlResponse = await twilioHandler.handleIncomingCall(from, to, callSid, sipMetadata);
+      
+      defaultLogger.info('Sending TwiML response', { callSid, responseLength: twimlResponse.length });
       
       res.set('Content-Type', 'text/xml');
       res.send(twimlResponse);
 
     } catch (error) {
-      defaultLogger.error('Twilio voice webhook error', { error: (error as Error).message });
-      res.status(500).send('Internal Server Error');
+      defaultLogger.error('Twilio voice webhook error', { 
+        error: (error as Error).message,
+        stack: (error as Error).stack,
+        body: req.body 
+      });
+      
+      // Return minimal TwiML to keep call alive
+      const errorTwiml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say>Sorry, there was a technical issue. Please try again later.</Say>
+  <Hangup/>
+</Response>`;
+      
+      res.set('Content-Type', 'text/xml');
+      res.send(errorTwiml);
     }
   });
 
   app.post('/api/twilio/status', express.urlencoded({ extended: true }), async (req, res) => {
     try {
+      defaultLogger.info('Twilio status webhook received', {
+        callSid: req.body.CallSid,
+        callStatus: req.body.CallStatus,
+        duration: req.body.CallDuration
+      });
 
       const callSid = req.body.CallSid || '';
       const callStatus = req.body.CallStatus || '';
       const duration = req.body.CallDuration || '';
+
+      if (!callSid) {
+        defaultLogger.error('Missing CallSid in status webhook');
+        res.status(400).send('Missing CallSid');
+        return;
+      }
 
       await twilioHandler.handleCallStatus(callSid, callStatus, duration);
       
       res.sendStatus(200);
 
     } catch (error) {
-      defaultLogger.error('Twilio status webhook error', { error: (error as Error).message });
-      res.status(500).send('Internal Server Error');
+      defaultLogger.error('Twilio status webhook error', { 
+        error: (error as Error).message,
+        stack: (error as Error).stack,
+        body: req.body 
+      });
+      res.sendStatus(200); // Always return 200 to Twilio for status updates
     }
   });
 
