@@ -16,9 +16,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
 
   // Media stream WebSocket server for Twilio integration
-  const mediaWss = new WebSocketServer({
-    server: httpServer,
-    path: '/ws/media'
+  const mediaWss = new WebSocketServer({ noServer: true
+  });
+
+  // Handle WebSocket upgrade for media stream paths
+  httpServer.on("upgrade", (request, socket, head) => {
+    const pathname = new URL(request.url!, `http://${request.headers.host}`).pathname;
+    
+    if (pathname.startsWith("/ws/media/")) {
+      mediaWss.handleUpgrade(request, socket, head, (ws) => {
+        mediaWss.emit("connection", ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
   });
 
   // Store active media connections

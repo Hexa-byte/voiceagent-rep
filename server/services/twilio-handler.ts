@@ -159,7 +159,7 @@ export class TwilioHandler {
         to: to,
       });
 
-      this.logger.success(`SMS sent successfully`, {
+      this.logger.info(`SMS sent successfully`, {
         to,
         messageSid: result.sid,
       });
