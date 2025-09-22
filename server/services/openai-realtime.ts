@@ -6,7 +6,11 @@ import { SessionData } from "./session-manager.js";
 import { FunctionCalling } from "./function-calling.js";
 import { AudioConverter } from "./audio-converter.js";
 
-const openai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
+const openai = new OpenAI({ 
+  apiKey: config.OPENAI_API_KEY,
+  organization: config.OPENAI_ORGANIZATION_ID,
+  project: config.OPENAI_PROJECT_ID,
+});
 
 export class OpenAIRealtimeClient {
   private ws: WebSocket | null = null;
