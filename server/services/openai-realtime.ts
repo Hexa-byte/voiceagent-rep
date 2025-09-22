@@ -43,10 +43,21 @@ export class OpenAIRealtimeClient {
 
   async connect(): Promise<void> {
     try {
-      this.logger.info("Connecting to OpenAI Realtime API");
+      this.logger.info("Connecting to OpenAI Realtime API", {
+        model: config.OPENAI_MODEL,
+        apiKeyLength: config.OPENAI_API_KEY ? config.OPENAI_API_KEY.length : 0,
+        orgId: config.OPENAI_ORGANIZATION_ID,
+        projectId: config.OPENAI_PROJECT_ID
+      });
+
+      // Validate API key format
+      if (!config.OPENAI_API_KEY || !config.OPENAI_API_KEY.startsWith('sk-')) {
+        throw new Error("Invalid OpenAI API key format. Must start with 'sk-'");
+      }
 
       // Construct proper Realtime API URL with model parameter
       const wsUrl = `wss://api.openai.com/v1/realtime?model=${config.OPENAI_MODEL}`;
+      this.logger.info("WebSocket URL constructed", { wsUrl });
       
       this.ws = new WebSocket(wsUrl, {
         headers: {
@@ -58,7 +69,10 @@ export class OpenAIRealtimeClient {
       });
 
       this.ws.on("open", () => {
-        this.logger.success("OpenAI Realtime API connection established");
+        this.logger.success("OpenAI Realtime API connection established", {
+          readyState: this.ws?.readyState,
+          url: wsUrl
+        });
         this.sendSessionConfig();
         this.reconnectAttempts = 0;
       });
@@ -68,22 +82,48 @@ export class OpenAIRealtimeClient {
       });
 
       this.ws.on("error", (error) => {
-        this.logger.error("OpenAI WebSocket error", { error: error.message });
+        this.logger.error("OpenAI WebSocket error", { 
+          error: error.message,
+          stack: error.stack,
+          wsUrl,
+          apiKeyPrefix: config.OPENAI_API_KEY?.substring(0, 7) + "..."
+        });
       });
 
       this.ws.on("close", (code, reason) => {
-        this.logger.warn("OpenAI WebSocket connection closed", { code, reason: reason.toString() });
+        this.logger.warn("OpenAI WebSocket connection closed", { 
+          code, 
+          reason: reason.toString(),
+          wasConnected: this.reconnectAttempts === 0
+        });
         this.attemptReconnect();
       });
 
+      // Add connection timeout
+      setTimeout(() => {
+        if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
+          this.logger.error("OpenAI connection timeout after 10 seconds");
+          this.ws.terminate();
+        }
+      }, 10000);
+
     } catch (error) {
-      this.logger.error("Failed to connect to OpenAI Realtime API", { error: (error as Error).message });
+      this.logger.error("Failed to connect to OpenAI Realtime API", { 
+        error: (error as Error).message,
+        stack: (error as Error).stack,
+        model: config.OPENAI_MODEL
+      });
       throw error;
     }
   }
 
   private sendSessionConfig(): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      this.logger.error("Cannot send session config - WebSocket not open", {
+        readyState: this.ws?.readyState
+      });
+      return;
+    }
 
     const sessionConfig = {
       type: "session.update",
@@ -112,30 +152,62 @@ export class OpenAIRealtimeClient {
       },
     };
 
-    this.ws.send(JSON.stringify(sessionConfig));
-    this.logger.info("Session configuration sent to OpenAI", { 
-      model: config.OPENAI_MODEL,
-      toolCount: this.functionCalling.getFunctionDefinitions().length 
-    });
+    try {
+      this.ws.send(JSON.stringify(sessionConfig));
+      this.logger.info("Session configuration sent to OpenAI", { 
+        model: config.OPENAI_MODEL,
+        toolCount: this.functionCalling.getFunctionDefinitions().length,
+        configSize: JSON.stringify(sessionConfig).length
+      });
+    } catch (error) {
+      this.logger.error("Failed to send session configuration", {
+        error: (error as Error).message,
+        wsReadyState: this.ws.readyState
+      });
+    }
   }
 
   private handleOpenAIMessage(data: WebSocket.Data): void {
     try {
       const message = JSON.parse(data.toString());
+      
+      // Log all messages in debug mode for troubleshooting
+      this.logger.info("OpenAI message received", { 
+        type: message.type,
+        messageSize: data.toString().length,
+        timestamp: new Date().toISOString()
+      });
 
       switch (message.type) {
         case "session.created":
-          this.logger.info("OpenAI session created", { sessionId: message.session.id });
+          this.logger.success("OpenAI session created successfully", { 
+            sessionId: message.session.id,
+            model: message.session.model,
+            modalities: message.session.modalities
+          });
+          break;
+
+        case "session.updated":
+          this.logger.info("OpenAI session updated", { 
+            sessionId: message.session.id 
+          });
           break;
 
         case "conversation.item.created":
           if (message.item.type === "message" && message.item.role === "assistant") {
-            this.logger.info("AI response generated");
+            this.logger.info("AI response generated", {
+              itemId: message.item.id,
+              role: message.item.role
+            });
           }
           break;
 
         case "response.audio.delta":
           // Handle streaming audio from OpenAI
+          this.logger.info("Audio delta received", {
+            deltaSize: message.delta?.length || 0,
+            hasContent: !!message.delta
+          });
           this.forwardAudioToTwilio(message.delta);
           break;
 
@@ -145,28 +217,65 @@ export class OpenAIRealtimeClient {
 
         case "conversation.item.input_audio_transcription.completed":
           const transcript = message.transcript;
-          this.logger.info("User input transcribed", { transcript });
+          this.logger.info("User input transcribed", { 
+            transcript,
+            itemId: message.item_id
+          });
           this.session.lastActivity = `User said: ${transcript}`;
           break;
 
         case "response.function_call_arguments.delta":
-          // Handle streaming function call arguments
+          this.logger.info("Function call arguments delta", {
+            callId: message.call_id,
+            name: message.name,
+            delta: message.delta
+          });
           break;
 
         case "response.function_call_arguments.done":
+          this.logger.info("Function call arguments complete", {
+            callId: message.call_id,
+            name: message.name,
+            argsLength: message.arguments?.length || 0
+          });
           this.handleFunctionCall(message);
           break;
 
         case "error":
-          this.logger.error("OpenAI API error", { error: message.error });
+          this.logger.error("OpenAI API error", { 
+            error: message.error,
+            code: message.error?.code,
+            message: message.error?.message,
+            type: message.error?.type
+          });
+          break;
+
+        case "response.created":
+          this.logger.info("OpenAI response created", {
+            responseId: message.response.id
+          });
+          break;
+
+        case "response.done":
+          this.logger.info("OpenAI response completed", {
+            responseId: message.response.id,
+            status: message.response.status
+          });
           break;
 
         default:
-          this.logger.info("Received OpenAI message", { type: message.type });
+          this.logger.info("Unhandled OpenAI message type", { 
+            type: message.type,
+            fullMessage: message
+          });
       }
 
     } catch (error) {
-      this.logger.error("Failed to parse OpenAI message", { error: (error as Error).message });
+      this.logger.error("Failed to parse OpenAI message", { 
+        error: (error as Error).message,
+        rawData: data.toString().substring(0, 500) + "...",
+        dataLength: data.toString().length
+      });
     }
   }
 

@@ -18,7 +18,7 @@ export const config = {
   OPENAI_API_KEY: process.env.OPENAI_API_KEY || "",
   OPENAI_ORGANIZATION_ID: process.env.OPENAI_ORGANIZATION_ID || "org-jLa8YuuDlhJeMm5kpguvgpri",
   OPENAI_PROJECT_ID: process.env.OPENAI_PROJECT_ID || "proj_f6leLG2PqzEcvZUYwpJRHQxP",
-  OPENAI_MODEL: "gpt-5", // the newest OpenAI model is "gpt-5" which was released August 7, 2025. do not change this unless explicitly requested by the user
+  OPENAI_MODEL: "gpt-realtime", // OpenAI Realtime API model reference
 
   // Redis Configuration (optional)
   REDIS_URL: process.env.REDIS_URL || "",
