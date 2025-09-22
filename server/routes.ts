@@ -29,7 +29,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Store active connections with heartbeat
   const consoleConnections = new Map<WebSocket, { lastPing: number; pingTimeout?: NodeJS.Timeout }>();
-  const mediaConnections = new Map<string, { twilioWs: WebSocket; openaiClient: OpenAIRealtimeClient }>();
+  const mediaConnections = new Map<string, { 
+    twilioWs: WebSocket; 
+    openaiClient: OpenAIRealtimeClient;
+    lastCommitTime?: number;
+  }>();
 
   // Console WebSocket for dashboard updates
   wss.on('connection', (ws) => {
@@ -78,10 +82,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     defaultLogger.info(`Media WebSocket connection for session ${sessionId}`);
 
+    // Store the Twilio WebSocket connection for this session
+    const existingConnection = mediaConnections.get(sessionId);
+    if (existingConnection) {
+      existingConnection.twilioWs = ws;
+      mediaConnections.set(sessionId, existingConnection);
+    } else {
+      mediaConnections.set(sessionId, {
+        twilioWs: ws,
+        openaiClient: null as any, // Will be set in the 'start' event
+      });
+    }
+
     ws.on('message', async (data) => {
       try {
         const message = JSON.parse(data.toString());
-        await handleTwilioMediaMessage(sessionId, message);
+        await handleTwilioMediaMessage(sessionId, message, ws);
       } catch (error) {
         defaultLogger.error('Failed to process Twilio media message', { error: (error as Error).message });
       }
@@ -91,13 +107,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       defaultLogger.info(`Media WebSocket connection closed for session ${sessionId}`);
       const connection = mediaConnections.get(sessionId);
       if (connection) {
-        connection.openaiClient.disconnect();
+        connection.openaiClient?.disconnect();
         mediaConnections.delete(sessionId);
       }
     });
   });
 
-  async function handleTwilioMediaMessage(sessionId: string, message: any) {
+  async function handleTwilioMediaMessage(sessionId: string, message: any, twilioWs: WebSocket) {
     const logger = createLogger(sessionId.split('_')[1]);
 
     switch (message.event) {
@@ -118,24 +134,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return;
         }
 
-        // Create OpenAI Realtime connection
+        // Create OpenAI Realtime connection with Twilio WebSocket reference
         const openaiClient = new OpenAIRealtimeClient(session);
+        // Set the Twilio WebSocket reference and stream SID for audio forwarding
+        openaiClient.setTwilioWebSocket(twilioWs);
+        openaiClient.setTwilioStreamSid(message.streamSid);
         await openaiClient.connect();
 
-        // Store connection references
-        mediaConnections.set(sessionId, {
-          twilioWs: null as any, // Would be set from the actual Twilio WS
-          openaiClient,
-        });
+        // Update connection references
+        const existingConnection = mediaConnections.get(sessionId);
+        if (existingConnection) {
+          existingConnection.openaiClient = openaiClient;
+          mediaConnections.set(sessionId, existingConnection);
+        } else {
+          mediaConnections.set(sessionId, {
+            twilioWs,
+            openaiClient,
+          });
+        }
 
         break;
 
       case 'media':
-        // Forward audio data to OpenAI
+        // Forward audio data to OpenAI with intelligent buffering
         const connection = mediaConnections.get(sessionId);
         if (connection && message.media.payload) {
           const audioData = Buffer.from(message.media.payload, 'base64');
           connection.openaiClient.sendAudioToOpenAI(audioData);
+          
+          // Initialize commit timing if needed
+          if (!connection.lastCommitTime) {
+            connection.lastCommitTime = Date.now();
+          }
+          
+          const timeSinceLastCommit = Date.now() - connection.lastCommitTime;
+          
+          // Commit buffer frequently for continuous transcription, but only trigger
+          // response creation after server VAD detects end of utterance
+          if (timeSinceLastCommit >= 200) { // Commit every 200ms for transcription
+            connection.openaiClient.commitAudioBuffer();
+            connection.lastCommitTime = Date.now();
+            
+            // Let server VAD handle response timing instead of forcing responses
+            // This prevents overlapping responses and choppy turn-taking
+          }
         }
         break;
 

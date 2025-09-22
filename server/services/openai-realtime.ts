@@ -4,6 +4,7 @@ import { config } from "../config/environment.js";
 import { Logger } from "./logger.js";
 import { SessionData } from "./session-manager.js";
 import { FunctionCalling } from "./function-calling.js";
+import { AudioConverter } from "./audio-converter.js";
 
 const openai = new OpenAI({ apiKey: config.OPENAI_API_KEY });
 
@@ -14,6 +15,8 @@ export class OpenAIRealtimeClient {
   private functionCalling: FunctionCalling;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 3;
+  private twilioWs: WebSocket | null = null;
+  private twilioStreamSid: string | null = null;
 
   constructor(session: SessionData) {
     this.session = session;
@@ -21,19 +24,30 @@ export class OpenAIRealtimeClient {
     this.functionCalling = new FunctionCalling(this.logger);
   }
 
+  setTwilioWebSocket(twilioWs: WebSocket): void {
+    this.twilioWs = twilioWs;
+    this.logger.info("Twilio WebSocket reference set for audio forwarding");
+  }
+
+  setTwilioStreamSid(streamSid: string): void {
+    this.twilioStreamSid = streamSid;
+    this.logger.info("Twilio stream SID set", { streamSid });
+  }
+
   async connect(): Promise<void> {
     try {
       this.logger.info("Connecting to OpenAI Realtime API");
 
-      // Note: The actual OpenAI Realtime API WebSocket URL would be different
-      // This is a placeholder for the actual implementation
-      const wsUrl = "wss://api.openai.com/v1/realtime";
+      // Construct proper Realtime API URL with model parameter
+      const wsUrl = `wss://api.openai.com/v1/realtime?model=${config.OPENAI_MODEL}`;
       
       this.ws = new WebSocket(wsUrl, {
         headers: {
           "Authorization": `Bearer ${config.OPENAI_API_KEY}`,
           "OpenAI-Beta": "realtime=v1",
         },
+        // Add WebSocket protocol for proper negotiation
+        perMessageDeflate: false,
       });
 
       this.ws.on("open", () => {
@@ -72,6 +86,9 @@ export class OpenAIRealtimeClient {
         voice: "alloy",
         input_audio_format: "pcm16",
         output_audio_format: "pcm16",
+        // Explicitly specify sample rates for proper audio conversion
+        input_audio_sample_rate: 24000,
+        output_audio_sample_rate: 24000,
         input_audio_transcription: {
           model: "whisper-1",
         },
@@ -83,11 +100,16 @@ export class OpenAIRealtimeClient {
         },
         tools: this.functionCalling.getFunctionDefinitions(),
         tool_choice: "auto",
+        temperature: 0.8,
+        max_response_output_tokens: 4096,
       },
     };
 
     this.ws.send(JSON.stringify(sessionConfig));
-    this.logger.info("Session configuration sent to OpenAI");
+    this.logger.info("Session configuration sent to OpenAI", { 
+      model: config.OPENAI_MODEL,
+      toolCount: this.functionCalling.getFunctionDefinitions().length 
+    });
   }
 
   private handleOpenAIMessage(data: WebSocket.Data): void {
@@ -162,6 +184,18 @@ export class OpenAIRealtimeClient {
 
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify(functionResult));
+        
+        // CRITICAL: Send response.create to continue the conversation after function execution
+        const responseCreate = {
+          type: "response.create",
+          response: {
+            modalities: ["text", "audio"],
+            instructions: "Continue the conversation based on the function call result. Provide a helpful response to the user.",
+          },
+        };
+        
+        this.ws.send(JSON.stringify(responseCreate));
+        this.logger.info("Response continuation sent after function execution");
       }
 
       // Update session activity
@@ -173,25 +207,153 @@ export class OpenAIRealtimeClient {
 
     } catch (error) {
       this.logger.error("Function call execution failed", { error: (error as Error).message, name });
+      
+      // Send error result and continue conversation
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        const errorResult = {
+          type: "conversation.item.create",
+          item: {
+            type: "function_call_output",
+            call_id,
+            output: JSON.stringify({ success: false, error: (error as Error).message }),
+          },
+        };
+        
+        this.ws.send(JSON.stringify(errorResult));
+        
+        const responseCreate = {
+          type: "response.create",
+          response: {
+            modalities: ["text", "audio"],
+            instructions: "The function call failed. Inform the user politely and ask how you can help.",
+          },
+        };
+        
+        this.ws.send(JSON.stringify(responseCreate));
+      }
     }
   }
 
   private forwardAudioToTwilio(audioData: string): void {
-    // In a real implementation, this would forward the audio data to Twilio
-    // via the WebSocket connection to the Twilio Media Stream
-    // For now, we'll just log that we received audio
-    this.logger.info("Forwarding audio to Twilio", { dataLength: audioData.length });
+    if (!this.twilioWs || this.twilioWs.readyState !== WebSocket.OPEN) {
+      this.logger.warn("Cannot forward audio: Twilio WebSocket not available");
+      return;
+    }
+
+    if (!this.twilioStreamSid) {
+      this.logger.warn("Cannot forward audio: Twilio stream SID not set");
+      return;
+    }
+
+    try {
+      // Convert OpenAI PCM16 24kHz audio to Twilio PCMU 8kHz format
+      const twilioAudioData = AudioConverter.openAIToTwilio(audioData);
+      
+      if (!twilioAudioData) {
+        this.logger.warn("Audio conversion failed, skipping frame");
+        return;
+      }
+
+      // Queue audio frames for real-time paced delivery
+      const audioBuffer = Buffer.from(twilioAudioData, 'base64');
+      let frameIndex = 0;
+      
+      const sendFrame = () => {
+        const frame = AudioConverter.createTwilioFrame(audioBuffer, frameIndex);
+        if (!frame) {
+          this.logger.info("Audio forwarding completed", { 
+            totalFrames: frameIndex,
+            streamSid: this.twilioStreamSid
+          });
+          return; // All frames sent
+        }
+
+        const twilioMessage = {
+          event: "media",
+          streamSid: this.twilioStreamSid,
+          media: {
+            track: "outbound",
+            payload: frame.toString('base64'),
+          },
+        };
+
+        if (this.twilioWs && this.twilioWs.readyState === WebSocket.OPEN) {
+          this.twilioWs.send(JSON.stringify(twilioMessage));
+        }
+        
+        frameIndex++;
+        
+        // Schedule next frame in 20ms for real-time pacing
+        if (frameIndex < Math.ceil(audioBuffer.length / 160)) {
+          setTimeout(sendFrame, 20);
+        }
+      };
+
+      // Start sending frames immediately
+      sendFrame();
+
+      this.logger.info("Started paced audio forwarding to Twilio", { 
+        originalLength: audioData.length,
+        convertedLength: twilioAudioData.length,
+        estimatedFrames: Math.ceil(audioBuffer.length / 160),
+        streamSid: this.twilioStreamSid
+      });
+    } catch (error) {
+      this.logger.error("Failed to forward audio to Twilio", { 
+        error: (error as Error).message 
+      });
+    }
   }
 
   sendAudioToOpenAI(audioData: Buffer): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
-    const audioMessage = {
-      type: "input_audio_buffer.append",
-      audio: audioData.toString("base64"),
+    try {
+      // Convert Twilio PCMU 8kHz audio to OpenAI PCM16 24kHz format
+      const openaiAudioData = AudioConverter.twilioToOpenAI(audioData.toString('base64'));
+      
+      if (!openaiAudioData) {
+        this.logger.warn("Audio conversion failed for OpenAI, skipping frame");
+        return;
+      }
+
+      const audioMessage = {
+        type: "input_audio_buffer.append",
+        audio: openaiAudioData,
+      };
+
+      this.ws.send(JSON.stringify(audioMessage));
+    } catch (error) {
+      this.logger.error("Failed to send audio to OpenAI", { 
+        error: (error as Error).message 
+      });
+    }
+  }
+
+  commitAudioBuffer(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+
+    const commitMessage = {
+      type: "input_audio_buffer.commit",
     };
 
-    this.ws.send(JSON.stringify(audioMessage));
+    this.ws.send(JSON.stringify(commitMessage));
+    this.logger.info("Audio buffer committed to OpenAI");
+  }
+
+  createResponse(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+
+    const responseMessage = {
+      type: "response.create",
+      response: {
+        modalities: ["text", "audio"],
+        instructions: "Please respond to the user's input appropriately based on your role as a restaurant reservation concierge.",
+      },
+    };
+
+    this.ws.send(JSON.stringify(responseMessage));
+    this.logger.info("Response generation requested from OpenAI");
   }
 
   private attemptReconnect(): void {
