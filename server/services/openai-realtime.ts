@@ -17,6 +17,9 @@ export class OpenAIRealtimeClient {
   private maxReconnectAttempts = 3;
   private twilioWs: WebSocket | null = null;
   private twilioStreamSid: string | null = null;
+  // Audio queue for serialized outbound delivery
+  private audioQueue: Buffer[] = [];
+  private isProcessingQueue = false;
 
   constructor(session: SessionData) {
     this.session = session;
@@ -254,55 +257,89 @@ export class OpenAIRealtimeClient {
         return;
       }
 
-      // Queue audio frames for real-time paced delivery
+      // Add audio buffer to queue for serialized processing
       const audioBuffer = Buffer.from(twilioAudioData, 'base64');
-      let frameIndex = 0;
       
-      const sendFrame = () => {
+      // Split into 20ms frames and add to queue
+      let frameIndex = 0;
+      while (true) {
         const frame = AudioConverter.createTwilioFrame(audioBuffer, frameIndex);
-        if (!frame) {
-          this.logger.info("Audio forwarding completed", { 
-            totalFrames: frameIndex,
-            streamSid: this.twilioStreamSid
-          });
-          return; // All frames sent
-        }
-
-        const twilioMessage = {
-          event: "media",
-          streamSid: this.twilioStreamSid,
-          media: {
-            track: "outbound",
-            payload: frame.toString('base64'),
-          },
-        };
-
-        if (this.twilioWs && this.twilioWs.readyState === WebSocket.OPEN) {
-          this.twilioWs.send(JSON.stringify(twilioMessage));
-        }
+        if (!frame) break;
         
+        this.audioQueue.push(frame);
         frameIndex++;
-        
-        // Schedule next frame in 20ms for real-time pacing
-        if (frameIndex < Math.ceil(audioBuffer.length / 160)) {
-          setTimeout(sendFrame, 20);
-        }
-      };
+      }
 
-      // Start sending frames immediately
-      sendFrame();
-
-      this.logger.info("Started paced audio forwarding to Twilio", { 
+      this.logger.info("Audio added to queue", { 
         originalLength: audioData.length,
         convertedLength: twilioAudioData.length,
-        estimatedFrames: Math.ceil(audioBuffer.length / 160),
+        frames: frameIndex,
+        queueSize: this.audioQueue.length,
         streamSid: this.twilioStreamSid
       });
+
+      // Start processing queue if not already running
+      this.startAudioQueueProcessor();
     } catch (error) {
       this.logger.error("Failed to forward audio to Twilio", { 
         error: (error as Error).message 
       });
     }
+  }
+
+  private startAudioQueueProcessor(): void {
+    if (this.isProcessingQueue) {
+      return; // Already processing
+    }
+
+    this.isProcessingQueue = true;
+    this.processAudioQueue();
+  }
+
+  private processAudioQueue(): void {
+    if (this.audioQueue.length === 0) {
+      this.isProcessingQueue = false;
+      this.logger.info("Audio queue processing completed");
+      return;
+    }
+
+    if (!this.twilioWs || this.twilioWs.readyState !== WebSocket.OPEN) {
+      this.logger.warn("Twilio WebSocket not available, clearing audio queue");
+      this.audioQueue = [];
+      this.isProcessingQueue = false;
+      return;
+    }
+
+    if (!this.twilioStreamSid) {
+      this.logger.warn("Twilio stream SID not available, clearing audio queue");
+      this.audioQueue = [];
+      this.isProcessingQueue = false;
+      return;
+    }
+
+    // Send the next frame in the queue
+    const frame = this.audioQueue.shift();
+    if (frame) {
+      const twilioMessage = {
+        event: "media",
+        streamSid: this.twilioStreamSid,
+        media: {
+          track: "outbound",
+          payload: frame.toString('base64'),
+        },
+      };
+
+      this.twilioWs.send(JSON.stringify(twilioMessage));
+    }
+
+    // Schedule next frame in 20ms for proper pacing
+    setTimeout(() => this.processAudioQueue(), 20);
+  }
+
+  private stopAudioQueue(): void {
+    this.audioQueue = [];
+    this.isProcessingQueue = false;
+    this.logger.info("Audio queue stopped and cleared");
   }
 
   sendAudioToOpenAI(audioData: Buffer): void {
@@ -379,5 +416,8 @@ export class OpenAIRealtimeClient {
       this.ws.close();
       this.ws = null;
     }
+    
+    // Stop and clear audio queue to prevent resource leaks
+    this.stopAudioQueue();
   }
 }
