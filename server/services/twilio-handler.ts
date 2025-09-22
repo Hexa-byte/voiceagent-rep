@@ -15,18 +15,9 @@ export class TwilioHandler {
   generateIncomingCallTwiML(websocketUrl: string): string {
     const twiml = new twilio.twiml.VoiceResponse();
 
-    // Start the stream to our WebSocket server
-    const start = twiml.start();
-    start.stream({
-      url: websocketUrl,
-      track: "both_tracks", // Send both incoming and outgoing audio
-    });
-
-    // Say a brief greeting while establishing the connection
-    twiml.say({
-      voice: "Polly.Joanna",
-      language: "en-US",
-    }, "Please hold while I connect you to our AI assistant.");
+    // Connect directly to the stream (keeps call alive for entire duration)
+    const connect = twiml.connect();
+    connect.stream({ url: websocketUrl });
 
     return twiml.toString();
   }
@@ -47,7 +38,7 @@ export class TwilioHandler {
       }
 
       // Create session for the call
-      const session = await sessionManager.createSession(from, to, callSid, sipMetadata);
+      const session = await sessionManager.createSession(from);
 
       // Update session metadata with SIP call details
       const sessionMetadata = {
