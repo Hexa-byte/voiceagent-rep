@@ -1,0 +1,84 @@
+Product Requirements Document (PRD): Realtime Voice AI Concierge (PSTN/SIP → OpenAI Realtime)
+1. Overview
+Build a minimal, highly maintainable, and extensible real-time AI voice agent that bridges Twilio PSTN/SIP phone calls to OpenAI’s Realtime API for speech-to-speech assistant experiences. Designed for rapid deployment, multi-language support, and straightforward testing, the project prioritizes simple, clean abstractions to enable future feature growth with minimal refactoring.
+
+2. Business Goals
+Automate inbound phone workflows (concierge, reservations, customer queries)
+
+Deliver natural, fast AI-powered phone interactions, including multi-language support
+
+Provide a simple, audit-friendly baseline for rapid production use and extension
+
+3. User Story
+“As a business operator, I want inbound phone calls—received via PSTN or SIP trunk (e.g., Twilio)—to be answered by an intelligent, responsive AI agent (OpenAI Realtime) that can handle basic workflows (like reservations or directions) in multiple languages, ask clarifying questions, and easily integrate with our backend systems.”
+
+4. Key Features
+Telephony Integration: Inbound calls accepted via Twilio PSTN numbers (with SIP trunking support for future expansion)
+
+OpenAI Realtime API: Direct streaming of audio to/from OpenAI’s gpt-realtime for low-latency, natural speech dialogue; supports server-side Voice Activity Detection (VAD)
+
+Multi-language: Dynamic input and output language handling
+
+System Prompt Configuration: Easily customizable system prompt for agent persona and business logic
+
+Async Function Calling: Out-of-the-box support for calling external APIs/functions for data retrieval or bookings (default: single async reservation call)
+
+Session & State Handling: Ephemeral session management (in-memory or Redis, configurable), correlation IDs for tracing
+
+Observability: Structured logs with correlation IDs via Pino, counters/histograms for key flows; OpenTelemetry as optional
+
+Testing Suite: Jest for unit/route testing; includes mock OpenAI Realtime and Twilio Media Stream for full coverage (routing, config, TwiML generation, WS proxy)
+
+12-Factor Ready: Config via ENV vars (.env), organized for Replit/GitHub/Node host use
+
+Maintainable Codebase: Modular structure, clean interfaces, ESLint-compliant
+
+5. Technical Architecture
+Language/Runtime: Node.js 20+
+
+Frameworks: Fastify (server), ws (WebSocket)
+
+State/Cache Layer: Redis (for session and basic rate-limits)
+
+Logging: Pino (structured JSON; correlation IDs everywhere)
+
+Config: dotenv for ENV management, ready for Docker/CI/CD
+
+Testing: Jest (w/ coverage for endpoints, config, WS proxy, and TwiML); mocks for Twilio/OpenAI interfaces
+
+Optional: OpenTelemetry metrics, robust error/edge-case handling
+
+6. Configurable Defaults
+js
+export const SYSTEM_PROMPT = `
+You are a reservations concierge. Use tools for facts; never guess availability. Ask for one missing detail at a time. Keep replies under 2 sentences. Timezone: America/Chicago. Confirm date, time, party, name, phone before booking.
+Business hours: 5-9PM dining, 9PM-2AM nightclub. Location: 1204 W Lake St. Phone: (312) 555-1234.
+`;
+Other defaults: port, host, allowed languages, Twilio/Webhook URLs, OpenAI creds, Redis URL
+
+7. Deployment & Operations
+Deployable to Replit or standard Node hosts (Heroku, Render, DigitalOcean, etc.)
+
+Easy local testing via .env and Docker Compose recipes
+
+Includes simple README, quickstart scripts, and CI pipeline for lint+test
+
+8. Future-Proofing
+Brokered SIP (expand to trunked enterprise SIP, WebRTC bridge)
+
+Extend function calling, RAG/DB lookups, user authentication, analytics
+
+Integrate with CRMs, calendars, and notification backends without major rewrites
+
+9. Acceptance Criteria
+Passes all unit/integration tests with coverage >90%
+
+Handles at least 10 concurrent calls (scalable via stateless/Fastify cluster mode)
+
+Multi-language input/output demonstrated via phone call
+
+System customizable via ENV and system prompt, not code changes
+
+First response time consistently <500ms on Replit or Node LTS host
+
+Finally, as a reference of a working example check this github repo: https://github.com/Barty-Bart/openai-realtime-api-voice-assistant-V2
