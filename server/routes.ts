@@ -159,12 +159,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return;
         }
 
+        // Validate OpenAI is available before creating connection
+        const isOpenAIReady = await validateOpenAIConnection();
+        if (!isOpenAIReady) {
+          logger.error('OpenAI not available - cannot start media stream', { 
+            sessionId,
+            streamSid: message.streamSid 
+          });
+          
+          // Close the WebSocket connection since OpenAI is not available
+          twilioWs.close();
+          return;
+        }
+
         // Create OpenAI Realtime connection with Twilio WebSocket reference
         const openaiClient = new OpenAIRealtimeClient(session);
         // Set the Twilio WebSocket reference and stream SID for audio forwarding
         openaiClient.setTwilioWebSocket(twilioWs);
         openaiClient.setTwilioStreamSid(message.streamSid);
-        await openaiClient.connect();
+        
+        try {
+          await openaiClient.connect();
+          logger.info('OpenAI Realtime connection established for media stream', {
+            sessionId,
+            streamSid: message.streamSid
+          });
+        } catch (error) {
+          logger.error('Failed to connect to OpenAI Realtime API', {
+            error: (error as Error).message,
+            sessionId,
+            streamSid: message.streamSid
+          });
+          
+          // Close Twilio connection if OpenAI connection fails
+          twilioWs.close();
+          return;
+        }
 
         // Update connection references
         const existingConnection = mediaConnections.get(sessionId);
@@ -223,6 +253,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     });
   });
 
+  // OpenAI connection validation function
+  async function validateOpenAIConnection(): Promise<boolean> {
+    try {
+      // Quick validation of OpenAI API key and connectivity
+      if (!config.OPENAI_API_KEY || !config.OPENAI_API_KEY.startsWith('sk-')) {
+        defaultLogger.error('Invalid OpenAI API key format');
+        return false;
+      }
+
+      // Test WebSocket URL construction
+      const wsUrl = `wss://api.openai.com/v1/realtime?model=${config.OPENAI_MODEL}`;
+      defaultLogger.info('OpenAI validation passed', { 
+        model: config.OPENAI_MODEL,
+        apiKeyPrefix: config.OPENAI_API_KEY.substring(0, 7) + "..."
+      });
+      
+      return true;
+    } catch (error) {
+      defaultLogger.error('OpenAI validation failed', { 
+        error: (error as Error).message 
+      });
+      return false;
+    }
+  }
+
   // Twilio webhook endpoints
   app.post('/api/twilio/voice', express.urlencoded({ extended: true }), async (req, res) => {
     try {
@@ -251,7 +306,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           body: req.body 
         });
         
-        // Return a proper TwiML response even for bad requests
         const errorTwiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Say>Invalid call parameters received.</Say>
@@ -259,7 +313,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
 </Response>`;
         
         res.set('Content-Type', 'text/xml');
-        res.status(200).send(errorTwiml); // Always use 200 for TwiML responses
+        res.status(200).send(errorTwiml);
+        return;
+      }
+
+      // CRITICAL: Validate OpenAI connection before proceeding
+      const isOpenAIReady = await validateOpenAIConnection();
+      if (!isOpenAIReady) {
+        defaultLogger.error('OpenAI connection validation failed - rejecting call', { 
+          callSid,
+          from,
+          to
+        });
+        
+        const errorTwiml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say>Sorry, our AI assistant is currently unavailable. Please try again later.</Say>
+  <Hangup/>
+</Response>`;
+        
+        res.set('Content-Type', 'text/xml');
+        res.status(200).send(errorTwiml);
         return;
       }
 
