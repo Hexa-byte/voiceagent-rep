@@ -140,53 +140,6 @@ export class TwilioHandler {
     }
   }
 
-  async sendSMS(to: string, message: string): Promise<boolean> {
-    // Check if SMS is available (requires phone number)
-    if (!config.TWILIO_PHONE_NUMBER) {
-      this.logger.warn("SMS not available: No Twilio phone number configured (SIP-only mode)", {
-        to,
-        message: message.substring(0, 50) + "..."
-      });
-      return false;
-    }
-
-    try {
-      const result = await client.messages.create({
-        body: message,
-        from: config.TWILIO_PHONE_NUMBER,
-        to: to,
-      });
-
-      this.logger.info(`SMS sent successfully`, {
-        to,
-        messageSid: result.sid,
-      });
-
-      return true;
-    } catch (error) {
-      this.logger.error("Failed to send SMS", {
-        error: (error as Error).message,
-        to,
-      });
-      return false;
-    }
-  }
-
-  validateWebhookSignature(signature: string, url: string, body: any): boolean {
-    try {
-      return twilio.validateRequest(
-        config.TWILIO_AUTH_TOKEN,
-        signature,
-        url,
-        body
-      );
-    } catch (error) {
-      this.logger.warn("Webhook signature validation failed", {
-        error: (error as Error).message,
-      });
-      return false;
-    }
-  }
 
   private extractSipHeaders(sipMetadata?: any): Record<string, string> {
     if (!sipMetadata) return {};
