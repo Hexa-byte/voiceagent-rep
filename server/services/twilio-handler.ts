@@ -32,11 +32,11 @@ export class TwilioHandler {
   }
 
   async handleIncomingCall(from: string, to: string, callSid: string, sipMetadata?: any): Promise<string> {
-    // Parse caller identity - could be phone number or SIP URI
-    const callerType = from.startsWith('sip:') ? 'sip' : 'pstn';
-    const callerIdentity = callerType === 'sip' ? from : from;
+    // All calls are SIP calls in this system
+    const callerType = 'sip';
+    const callerIdentity = from;
     
-    this.logger.info(`Incoming ${callerType.toUpperCase()} call from ${from} to ${to}`, {
+    this.logger.info(`Incoming SIP call from ${from} to ${to}`, {
       from,
       to,
       callSid,
@@ -49,17 +49,15 @@ export class TwilioHandler {
       // Create a new session for this call
       const session = await sessionManager.createSession(from);
       
-      // Update session metadata with call details and SIP information
+      // Update session metadata with SIP call details
       const sessionMetadata = {
         callSid,
         from,
         to,
-        callerType,
+        callerType: 'sip',
         callerIdentity,
-        ...(sipMetadata && {
-          sipDomainSid: sipMetadata.SipDomainSid,
-          sipHeaders: this.extractSipHeaders(sipMetadata)
-        })
+        sipDomainSid: sipMetadata?.SipDomainSid,
+        sipHeaders: this.extractSipHeaders(sipMetadata)
       };
       
       await sessionManager.updateSession(session.sessionId, {
