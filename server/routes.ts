@@ -195,13 +195,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   // Twilio webhook endpoints
-  app.post('/api/twilio/voice', express.raw({ type: 'application/x-www-form-urlencoded' }), async (req, res) => {
+  app.post('/api/twilio/voice', express.urlencoded({ extended: true }), async (req, res) => {
     try {
-      // Parse form data
-      const body = new URLSearchParams(req.body.toString());
-      const from = body.get('From') || '';
-      const to = body.get('To') || '';
-      const callSid = body.get('CallSid') || '';
+      // Parse form data from Express body parser
+      const from = req.body.From || '';
+      const to = req.body.To || '';
+      const callSid = req.body.CallSid || '';
 
       const twimlResponse = await twilioHandler.handleIncomingCall(from, to, callSid);
       
@@ -217,12 +216,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/twilio/status', express.raw({ type: 'application/x-www-form-urlencoded' }), async (req, res) => {
+  app.post('/api/twilio/status', express.urlencoded({ extended: true }), async (req, res) => {
     try {
-      const body = new URLSearchParams(req.body.toString());
-      const callSid = body.get('CallSid') || '';
-      const callStatus = body.get('CallStatus') || '';
-      const duration = body.get('CallDuration') || '';
+      const callSid = req.body.CallSid || '';
+      const callStatus = req.body.CallStatus || '';
+      const duration = req.body.CallDuration || '';
 
       await twilioHandler.handleCallStatus(callSid, callStatus, duration);
       
