@@ -1,0 +1,66 @@
+Some info for you to setup properly. Can you place there where needed? Then tell me what's next to do?
+
+OPENAI_ORGANIZATION_ID=org-jLa8YuuDlhJeMm5kpguvgpri
+OPENAI_PROJECT_ID=proj_f6leLG2PqzEcvZUYwpJRHQxP
+OPENAI_WEBHOOK_SECRET=whsec_EqQCoXs4Oq8fPHM9IlmUJOXpPVyvJnr+hf5uJZR2Tso=
+OPENAI_SIP_USERNAME=proj_f6leLG2PqzEcvZUYwpJRHQxP
+OPENAI_SIP_PASSWORD=mR@lgPrP1n97o0EYo@P$
+
+
+
+TWILIO_SIP_URI: carbs-va-sip.sip.twilio.com
+Voice URL: https://handler.twilio.com/twiml/EH5d0032451f19d80cdf4ba494550664d8
+
+This is also in the SIP domains / page
+carbs-va-sip.sip.twilio.com
+Configure
+Registered SIP Endpoints
+Properties
+Configure a Friendly Name to easily indentify your domain. Configure a SIP Domain Name to uniquely identify your SIP URI for the domain. This URI may be used to direct SIP traffic towards Twilio Programmable Voice.
+
+FRIENDLY NAME
+agentic-voice-sip
+SIP URI
+carbs-va-sip
+.sip.twilio.com
+SIP DOMAIN SIDSD676f91757303528ecf79cf8d5bbef9a1
+Routing
+
+Regional
+United States (US1) Region SIP Domain routing is: Active
+
+Voice Authentication
+The following IP ACLs and Credential Lists will be used to authenticate the INVITE for inbound SIP calls to Twilio.
+
+IP ACCESS CONTROL LISTS
+starter-acl
+
+CREDENTIAL LISTS
+Click to select a Credential List
+Call Control Configuration
+Please specify a Webhook URL that points to your web application, or the Bring your own Carrier Trunk that you want Twilio to invoke upon receipt of a SIP INVITE into this SIP Domain.
+
+CONFIGURE WITH
+Webhooks, TwiML Bins, Functions, Studio, Proxy
+A CALL COMES IN
+Webhook
+https://carbon-va-concierge-app.replit.app/api/twilio/voice
+HTTP POST
+PRIMARY HANDLER FAILS
+Webhook
+HTTP POST
+CALL STATUS CHANGES
+https://carbon-va-concierge-app.replit.app/api/twilio/status
+HTTP POST
+Secure Media
+Secure your communications delivered over the public by encrypting signaling with Transport Layer Security (TLS) and by encrypting media with Secure Real-time Transport Protocol (SRTP).
+
+Enabled	When Secure Media is enabled, TLS must be used to encrypt SIP messages, and SRTP must be used to encrypt the media packets. Any non-encrypted calls will be rejected.
+SIP Registration
+Allow SIP Endpoints to register with this SIP Domain. When you configure your SIP endpoint, you must specify the localized SIP Domain that you want to register, for example: {domain-name}.sip.us1.twilio.com for North America Virginia (US1). Credential Lists must always be specified. Learn more
+
+Disabled	Endpoints will NOT be registered with this Domain
+Emergency Calling
+Emergency addresses are registered on a per Phone Number basis from the Numbers Page. To make an emergency call, you must use the Emergency Address registered Twilio Phone Number. When an emergency call is made, Twilio will IGNORE the webhook and route directly to the appropriate Public Safety Answering Point (PSAP). Learn more about Emergency Calling.
+
+Disabled	Phone Numbers associated with SIP Domain will NOT be allowed to call Emergency Services
