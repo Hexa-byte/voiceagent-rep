@@ -11,7 +11,6 @@ export const config = {
   // Twilio Configuration
   TWILIO_ACCOUNT_SID: process.env.TWILIO_ACCOUNT_SID || "",
   TWILIO_AUTH_TOKEN: process.env.TWILIO_AUTH_TOKEN || "",
-  TWILIO_PHONE_NUMBER: process.env.TWILIO_PHONE_NUMBER || "", // Optional for SIP-only mode
   TWILIO_WEBHOOK_URL: process.env.TWILIO_WEBHOOK_URL || "",
   TWILIO_SIP_DOMAIN: process.env.TWILIO_SIP_DOMAIN || "", // SIP domain for incoming calls
 
