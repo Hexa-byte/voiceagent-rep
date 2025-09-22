@@ -42,14 +42,33 @@ export class TwilioHandler {
       // Create a new session for this call
       const session = await sessionManager.createSession(from);
       
+      // Update session metadata with callSid for status tracking
+      await sessionManager.updateSession(session.sessionId, {
+        metadata: { callSid, from, to }
+      });
+      
       // Generate WebSocket URL for this session
       const wsProtocol = config.NODE_ENV === "production" ? "wss" : "ws";
-      const wsHost = config.TWILIO_WEBHOOK_URL?.replace(/^https?:\/\//, "") || `${config.HOST}:${config.PORT}`;
+      
+      // Fix WebSocket URL construction to avoid path issues
+      let wsHost: string;
+      if (config.TWILIO_WEBHOOK_URL) {
+        try {
+          const url = new URL(config.TWILIO_WEBHOOK_URL);
+          wsHost = url.host; // Just host, no path
+        } catch {
+          wsHost = `${config.HOST}:${config.PORT}`;
+        }
+      } else {
+        wsHost = `${config.HOST}:${config.PORT}`;
+      }
+      
       const websocketUrl = `${wsProtocol}://${wsHost}/ws/media/${session.sessionId}`;
 
       this.logger.info(`Generated WebSocket URL for session ${session.sessionId}`, {
         websocketUrl,
         sessionId: session.sessionId,
+        callSid,
       });
 
       return this.generateIncomingCallTwiML(websocketUrl);
@@ -84,9 +103,23 @@ export class TwilioHandler {
     if (session) {
       if (callStatus === "completed") {
         await sessionManager.endSession(session.sessionId, "completed");
-      } else if (callStatus === "failed" || callStatus === "busy" || callStatus === "no-answer") {
+        this.logger.info(`Session ended for completed call`, {
+          sessionId: session.sessionId,
+          callSid,
+          finalStatus: callStatus,
+          callDuration: duration,
+        });
+      } else if (callStatus === "failed" || callStatus === "busy" || callStatus === "no-answer" || callStatus === "canceled") {
         await sessionManager.endSession(session.sessionId, "error");
+        this.logger.info(`Session ended for terminated call`, {
+          sessionId: session.sessionId,
+          callSid,
+          finalStatus: callStatus,
+          callDuration: duration || '0',
+        });
       }
+    } else {
+      this.logger.warn(`No session found for call ${callSid} with status ${callStatus}`);
     }
   }
 

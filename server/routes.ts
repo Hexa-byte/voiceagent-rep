@@ -197,6 +197,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Twilio webhook endpoints
   app.post('/api/twilio/voice', express.urlencoded({ extended: true }), async (req, res) => {
     try {
+      // Validate Twilio webhook signature for security
+      const signature = req.headers['x-twilio-signature'] as string;
+      if (config.NODE_ENV === 'production') {
+        if (!signature) {
+          defaultLogger.warn('Missing Twilio webhook signature', { callSid: req.body.CallSid });
+          return res.status(403).send('Forbidden');
+        }
+        
+        const url = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+        const isValid = twilioHandler.validateWebhookSignature(signature, url, req.body);
+        
+        if (!isValid) {
+          defaultLogger.warn('Invalid Twilio webhook signature', { url, callSid: req.body.CallSid });
+          return res.status(403).send('Forbidden');
+        }
+      }
+
       // Parse form data from Express body parser
       const from = req.body.From || '';
       const to = req.body.To || '';
@@ -218,6 +235,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post('/api/twilio/status', express.urlencoded({ extended: true }), async (req, res) => {
     try {
+      // Validate Twilio webhook signature for security
+      const signature = req.headers['x-twilio-signature'] as string;
+      if (config.NODE_ENV === 'production') {
+        if (!signature) {
+          defaultLogger.warn('Missing Twilio webhook signature', { callSid: req.body.CallSid });
+          return res.status(403).send('Forbidden');
+        }
+        
+        const url = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+        const isValid = twilioHandler.validateWebhookSignature(signature, url, req.body);
+        
+        if (!isValid) {
+          defaultLogger.warn('Invalid Twilio webhook signature', { url, callSid: req.body.CallSid });
+          return res.status(403).send('Forbidden');
+        }
+      }
+
       const callSid = req.body.CallSid || '';
       const callStatus = req.body.CallStatus || '';
       const duration = req.body.CallDuration || '';
